@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Аниме-Тянка Раннер</title>
+<style>
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #1e1e2e;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    color: #cdd6f4;
+    user-select: none;
+  }
+  canvas {
+    background-color: #fdf6f9;
+    border: 4px solid #f5c2e7;
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+  .controls {
+    margin-top: 15px;
+    font-size: 16px;
+    color: #f5c2e7;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas" width="800" height="300"></canvas>
+<div class="controls">Нажми <b>ПРОБЕЛ</b>, <b>ВВЕРХ</b> или <b>КЛИКНИ</b>, чтобы прыгнуть</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let gameSpeed = 6;
+let score = 0;
+let highScore = 0;
+let isGameOver = false;
+let isStarted = false;
+
+// Настройки звука "уууу абуу"
+function playJumpSound() {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel(); // сбрасываем предыдущий звук при быстрых прыжках
+    const utterance = new SpeechSynthesisUtterance('ууууу абууу');
+    utterance.lang = 'ru-RU';
+    utterance.pitch = 1.9; // высокий анимешный голос
+    utterance.rate = 1.4;  // скорость произношения
+    window.speechSynthesis.speak(utterance);
+  }
+}
+
+// Персонаж (Аниме-тянка)
+const girl = {
+  x: 60,
+  y: 200,
+  width: 40,
+  height: 60,
+  dy: 0,
+  jumpForce: 13,
+  gravity: 0.65,
+  grounded: true,
+  frame: 0,
+
+  jump() {
+    if (this.grounded) {
+      this.dy = -this.jumpForce;
+      this.grounded = false;
+      playJumpSound();
+    }
+  },
+
+  update() {
+    this.y += this.dy;
+    if (this.y + this.height < 260) {
+      this.dy += this.gravity;
+      this.grounded = false;
+    } else {
+      this.dy = 0;
+      this.grounded = true;
+      this.y = 260 - this.height;
+    }
+    this.frame++;
+  },
+
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+
+    // Анимация покачивания при беге
+    const bob = this.grounded ? Math.sin(this.frame * 0.3) * 3 : 0;
+
+    // Задние волосы (розовые)
+    ctx.fillStyle = '#ff7eb9';
+    ctx.beginPath();
+    ctx.roundRect(4, 8 + bob, 32, 38, 10);
+    ctx.fill();
+
+    // Ноги (анимация бега)
+    ctx.fillStyle = '#ffe0bd';
+    const legOffset = this.grounded ? Math.sin(this.frame * 0.4) * 6 : 4;
+    ctx.fillRect(12 + legOffset, 46, 6, 14);
+    ctx.fillRect(22 - legOffset, 46, 6, 14);
+
+    // Юбочка (темно-синяя)
+    ctx.fillStyle = '#313244';
+    ctx.beginPath();
+    ctx.moveTo(10, 38 + bob);
+    ctx.lineTo(30, 38 + bob);
+    ctx.lineTo(34, 48 + bob);
+    ctx.lineTo(6, 48 + bob);
+    ctx.closePath();
+    ctx.fill();
+
+    // Кофточка (белая матроска)
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(11, 25 + bob, 18, 14);
+
+    // Бантик на груди (красный)
+    ctx.fillStyle = '#f38ba8';
+    ctx.beginPath();
+    ctx.arc(20, 29 + bob, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Голова
+    ctx.fillStyle = '#ffe0bd';
+    ctx.beginPath();
+    ctx.arc(20, 16 + bob, 12, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Челка
+    ctx.fillStyle = '#ff7eb9';
+    ctx.beginPath();
+    ctx.arc(20, 14 + bob, 12.5, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Большой аниме-глаз (смотрит вправо)
+    ctx.fillStyle = '#1e1e2e';
+    ctx.beginPath();
+    ctx.ellipse(25, 16 + bob, 2.5, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Блик в глазу
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(26, 15 + bob, 1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Румянец
+    ctx.fillStyle = 'rgba(243, 139, 168, 0.6)';
+    ctx.beginPath();
+    ctx.ellipse(23, 20 + bob, 3, 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Открытый ротик в прыжке ("уууу абуу!")
+    if (!this.grounded) {
+      ctx.fillStyle = '#f38ba8';
+      ctx.beginPath();
+      ctx.arc(26, 22 + bob, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+};
+
+// Препятствия
+let obstacles = [];
+let spawnTimer = 0;
+
+class Obstacle {
+  constructor() {
+    this.width = 25 + Math.random() * 15;
+    this.height = 30 + Math.random() * 25;
+    this.x = canvas.width;
+    this.y = 260 - this.height;
+  }
+
+  update() {
+    this.x -= gameSpeed;
+  }
+
+  draw() {
+    // Рисуем стилизованный кактус / препятствие
+    ctx.fillStyle = '#a6e3a1';
+    ctx.strokeStyle = '#40a02b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(this.x, this.y, this.width, this.height, [8, 8, 0, 0]);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+// Облака на фоне
+let clouds = [
+  { x: 200, y: 50, speed: 1 },
+  { x: 550, y: 80, speed: 0.7 },
+  { x: 750, y: 40, speed: 1.2 }
+];
+
+function drawBackground() {
+  // Земля
+  ctx.strokeStyle = '#f5c2e7';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, 260);
+  ctx.lineTo(canvas.width, 260);
+  ctx.stroke();
+
+  // Облака
+  ctx.fillStyle = '#fce4ec';
+  clouds.forEach(cloud => {
+    if (isStarted && !isGameOver) cloud.x -= cloud.speed;
+    if (cloud.x < -80) cloud.x = canvas.width + 50;
+
+    ctx.beginPath();
+    ctx.arc(cloud.x, cloud.y, 20, 0, Math.PI * 2);
+    ctx.arc(cloud.x + 20, cloud.y - 5, 25, 0, Math.PI * 2);
+    ctx.arc(cloud.x + 40, cloud.y, 20, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function resetGame() {
+  obstacles = [];
+  score = 0;
+  gameSpeed = 6;
+  isGameOver = false;
+  isStarted = true;
+  girl.y = 200;
+  girl.dy = 0;
+  girl.jump();
+}
+
+function handleInput() {
+  if (!isStarted || isGameOver) {
+    resetGame();
+  } else {
+    girl.jump();
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    e.preventDefault();
+    handleInput();
+  }
+});
+
+canvas.addEventListener('mousedown', handleInput);
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  handleInput();
+});
+
+function gameLoop() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawBackground();
+
+  if (isStarted && !isGameOver) {
+    score += 0.15;
+    gameSpeed += 0.001; // постепенное ускорение
+
+    spawnTimer--;
+    if (spawnTimer <= 0) {
+      obstacles.push(new Obstacle());
+      spawnTimer = 60 + Math.random() * 70;
+    }
+
+    girl.update();
+  }
+
+  girl.draw();
+
+  // Обновление и отрисовка препятствий
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    let obs = obstacles[i];
+    if (isStarted && !isGameOver) obs.update();
+    obs.draw();
+
+    // Проверка столкновения (с небольшим отступом для честности)
+    if (
+      girl.x + 10 < obs.x + obs.width - 4 &&
+      girl.x + girl.width - 10 > obs.x + 4 &&
+      girl.y + 8 < obs.y + obs.height &&
+      girl.y + girl.height - 4 > obs.y
+    ) {
+      isGameOver = true;
+      if (Math.floor(score) > highScore) {
+        highScore = Math.floor(score);
+      }
+    }
+
+    if (obs.x + obs.width < 0) {
+      obstacles.splice(i, 1);
+    }
+  }
+
+  // Счет
+  ctx.fillStyle = '#8839ef';
+  ctx.font = 'bold 20px monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`HI ${String(highScore).padStart(5, '0')}  ${String(Math.floor(score)).padStart(5, '0')}`, canvas.width - 20, 35);
+
+  // Надписи старта и конца игры
+  if (!isStarted) {
+    ctx.fillStyle = '#1e1e2e';
+    ctx.font = 'bold 24px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('НАЖМИ ПРОБЕЛ ДЛЯ СТАРТА', canvas.width / 2, 140);
+  } else if (isGameOver) {
+    ctx.fillStyle = '#d20f39';
+    ctx.font = 'bold 28px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ОЙ, ВРЕЗАЛАСЬ! (GAME OVER)', canvas.width / 2, 130);
+    ctx.fillStyle = '#1e1e2e';
+    ctx.font = '18px sans-serif';
+    ctx.fillText('Нажми ПРОБЕЛ, чтобы начать заново', canvas.width / 2, 165);
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
